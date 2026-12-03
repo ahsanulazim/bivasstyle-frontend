@@ -1,33 +1,66 @@
 "use client";
+
 import { getAllUsers } from "@/api/usersApi";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  useClampOutOfRangePage,
+  useUrlPagination,
+} from "@/lib/useUrlPagination";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import moment from "moment";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
-import { LuSquarePen, LuTrash2 } from "react-icons/lu";
+import { useEffect, useRef, useState } from "react";
 import { FcGoogle } from "react-icons/fc";
 import { GoPasskeyFill } from "react-icons/go";
+import { LuSquarePen, LuTrash2 } from "react-icons/lu";
+import Pagination from "../Pagination";
 import DeleteModal from "./DeleteModal";
 
 const UsersData = () => {
+  const queryClient = useQueryClient();
   const userDeleteRef = useRef();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const page = searchParams.get("page") || 1;
+  const [userEmail, setUserEmail] = useState();
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: [page, "users"],
+  const { page, limit, setPage, setLimit } = useUrlPagination({
+    defaultLimit: 10,
+  });
+
+  const { data, isLoading, isError, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ["users", page, limit],
     queryFn: getAllUsers,
     placeholderData: keepPreviousData,
   });
 
-  const [userEmail, setUserEmail] = useState();
+  const users = data?.users || [];
+  const totalPages = data?.pagination?.totalPages ?? data?.totalPages ?? 0;
+  const totalItems = data?.pagination?.totalItems ?? data?.totalUsers;
+  const hasNextPage = data?.pagination?.hasNextPage ?? data?.hasNextPage;
+  const hasPrevPage = data?.pagination?.hasPrevPage ?? data?.hasPrevPage;
+
+  useClampOutOfRangePage({
+    page,
+    totalPages: data ? totalPages : undefined,
+    isPlaceholderData,
+    isLoading,
+    setPage,
+  });
+
+  // Prefetch next page for instant navigation
+  useEffect(() => {
+    if (!isPlaceholderData && hasNextPage) {
+      queryClient.prefetchQuery({
+        queryKey: ["users", page + 1, limit],
+        queryFn: getAllUsers,
+      });
+    }
+  }, [isPlaceholderData, hasNextPage, page, limit, queryClient]);
 
   return (
     <>
       <div className="overflow-x-auto rounded-box border border-base-content/5 bg-base-100">
         <table className="table">
-          {/* head */}
           <thead className="bg-base-200">
             <tr>
               <th></th>
@@ -38,30 +71,33 @@ const UsersData = () => {
               <th>Actions</th>
             </tr>
           </thead>
-          <tbody>
-            {/* row 1 */}
+          <tbody
+            className={
+              isPlaceholderData ? "opacity-60 transition-opacity" : ""
+            }
+          >
             {isLoading ? (
               <tr>
-                <th colSpan={5} className="text-center">
-                  Loading...
-                </th>
+                <td colSpan={6} className="text-center py-8">
+                  <span className="loading loading-spinner"></span>
+                </td>
               </tr>
             ) : isError ? (
               <tr>
-                <th colSpan={5} className="text-center">
+                <td colSpan={6} className="text-center py-8 text-error">
                   Something went wrong!
-                </th>
+                </td>
               </tr>
-            ) : data?.length === 0 ? (
+            ) : users.length === 0 ? (
               <tr>
-                <th colSpan={5} className="text-center">
+                <td colSpan={6} className="text-center py-8 opacity-60">
                   No users found
-                </th>
+                </td>
               </tr>
             ) : (
-              data?.users.map((user, i) => (
+              users.map((user, i) => (
                 <tr key={user.email}>
-                  <th>{(Number(page) - 1) * Number(data.limit) + (i + 1)}</th>
+                  <th>{(page - 1) * Number(data?.limit || limit) + (i + 1)}</th>
                   <td>{user.name}</td>
                   <td>{user.email}</td>
                   <td>
@@ -93,22 +129,20 @@ const UsersData = () => {
         </table>
         <DeleteModal ref={userDeleteRef} email={userEmail} />
       </div>
-      {/* Pagination */}
-      {data?.totalPages > 1 && (
-        <div className="join mt-5">
-          {Array.from({ length: data?.totalPages }, (_, i) => (
-            <button
-              key={i}
-              className={`join-item btn ${page == i + 1 ? "btn-active" : ""}`}
-              disabled={page == i + 1}
-              onClick={() => {
-                router.push(`?page=${i + 1}`);
-              }}
-            >
-              {i + 1}
-            </button>
-          ))}
-        </div>
+      {!isLoading && !isError && (
+        <Pagination
+          currentPage={page}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          pageSize={Number(data?.limit || limit)}
+          hasNextPage={hasNextPage}
+          hasPrevPage={hasPrevPage}
+          isFetching={isFetching}
+          isPlaceholderData={isPlaceholderData}
+          onPageChange={(nextPage) => setPage(nextPage)}
+          onPageSizeChange={(nextLimit) => setLimit(nextLimit)}
+          itemLabel="users"
+        />
       )}
     </>
   );

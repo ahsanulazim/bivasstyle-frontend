@@ -20,7 +20,17 @@ const OrdersPage = () => {
   const isAdmin = newUser?.user?.role === "admin";
 
   if (!isAdmin) {
-    return <CustomerOrders />;
+    return (
+      <Suspense
+        fallback={
+          <div className="p-16 text-center">
+            <span className="loading loading-spinner loading-md text-main"></span>
+          </div>
+        }
+      >
+        <CustomerOrders />
+      </Suspense>
+    );
   }
 
   return (

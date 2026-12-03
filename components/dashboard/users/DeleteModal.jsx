@@ -7,7 +7,7 @@ const DeleteModal = ({ ref, email }) => {
   const { mutate, isPending } = useMutation({
     mutationFn: deleteUser,
     onSuccess: () => {
-      queryClient.invalidateQueries(["users"]);
+      queryClient.invalidateQueries({ queryKey: ["users"] });
       toast.success("User Deleted!");
     },
     onError: (error) => {

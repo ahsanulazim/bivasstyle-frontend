@@ -1,3 +1,5 @@
+import { api } from "@/axios/axiosInstance";
+
 export const createVariation = async (variationData) => {
   const res = await fetch(
     `${process.env.NEXT_PUBLIC_SERVER_URL}/variations/createVariation`,
@@ -23,6 +25,17 @@ export const getAllVariationsAsType = async (type) => {
     },
   );
   return res.json();
+};
+
+export const getPaginatedVariationsAsType = async ({
+  type,
+  page = 1,
+  limit = 10,
+}) => {
+  const res = await api.get(`/variations/getAllVariationsAsType/${type}`, {
+    params: { page, limit },
+  });
+  return res.data;
 };
 
 export const getAllVariations = async () => {

@@ -102,6 +102,7 @@ const SocketProvider = ({ children }) => {
     const invalidateReviews = (payload) => {
       setLastEvent({ event: "review:updated", payload, timestamp: new Date() });
       queryClient.invalidateQueries({ queryKey: ["reviews"] });
+      queryClient.invalidateQueries({ queryKey: ["adminReviews"] });
     };
 
     const handleDashboardUpdate = (payload) => {

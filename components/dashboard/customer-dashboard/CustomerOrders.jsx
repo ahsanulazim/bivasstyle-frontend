@@ -3,25 +3,33 @@
 import { getUserOrders } from "@/api/orderApi";
 import TakaSymbol from "@/components/ui/TakaSymbol";
 import { MyContext } from "@/context/MyProvider";
-import { useQuery } from "@tanstack/react-query";
+import {
+  useClampOutOfRangePage,
+  useUrlPagination,
+  useUrlSearch,
+} from "@/lib/useUrlPagination";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import moment from "moment";
 import Link from "next/link";
-import { useContext, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   LuBox,
   LuCheck,
   LuClock,
   LuExternalLink,
-  LuEye,
   LuFileBox,
-  LuFilter,
   LuPrinter,
   LuSearch,
   LuTruck,
   LuX,
 } from "react-icons/lu";
-import OrderInvoiceModal from "../orders/order/OrderInvoiceModal";
 import Breadcrumbs from "../Breadcrumbs";
+import OrderInvoiceModal from "../orders/order/OrderInvoiceModal";
+import Pagination from "../Pagination";
 
 const TABS = [
   { key: "all", label: "All Orders" },
@@ -66,6 +74,7 @@ const getStatusBadge = (status) => {
 };
 
 const CustomerOrders = () => {
+  const queryClient = useQueryClient();
   const { newUser } = useContext(MyContext);
   const userId = newUser?.user?._id;
   const email = newUser?.user?.email;
@@ -73,38 +82,96 @@ const CustomerOrders = () => {
   const invoiceModalRef = useRef(null);
   const trackModalRef = useRef(null);
   const [selectedOrder, setSelectedOrder] = useState(null);
-  const [activeTab, setActiveTab] = useState("all");
-  const [searchQuery, setSearchQuery] = useState("");
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["myOrders", userId, email],
-    queryFn: () => getUserOrders({ userId, email }),
+  // URL-synced pagination, tab & search
+  const { page, limit, setPage, setLimit, setParams, getParam } =
+    useUrlPagination({ defaultLimit: 10 });
+
+  const tabParam = getParam("tab", "all");
+  const activeTab = TABS.some((t) => t.key === tabParam) ? tabParam : "all";
+  const urlSearch = getParam("search", "");
+
+  const commitSearch = useCallback(
+    (val) => setParams({ search: val }, { resetPage: true, replace: true }),
+    [setParams],
+  );
+  const {
+    value: searchInput,
+    setValue: setSearchInput,
+    clear: clearSearch,
+  } = useUrlSearch(urlSearch, commitSearch, 300);
+
+  const queryParams = {
+    userId,
+    email,
+    page,
+    limit,
+    tab: activeTab,
+    search: urlSearch,
+  };
+
+  const { data, isLoading, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ["myOrders", "paginated", queryParams],
+    queryFn: () => getUserOrders(queryParams),
     enabled: Boolean(userId || email),
+    placeholderData: keepPreviousData,
   });
 
   const orders = data?.orders || [];
+  const counts = data?.counts || {
+    all: 0,
+    in_progress: 0,
+    delivered: 0,
+    cancelled: 0,
+  };
+  const pagination = data?.pagination || {
+    currentPage: page,
+    limit,
+    totalItems: 0,
+    totalPages: 0,
+    hasNextPage: false,
+    hasPrevPage: page > 1,
+  };
 
-  const filteredOrders = orders.filter((order) => {
-    // Tab filter
-    if (activeTab === "in_progress") {
-      if (!["pending", "confirmed", "processing", "shipped"].includes(order.status)) {
-        return false;
-      }
-    } else if (activeTab === "delivered") {
-      if (order.status !== "delivered") return false;
-    } else if (activeTab === "cancelled") {
-      if (order.status !== "cancelled") return false;
-    }
-
-    // Search query filter
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    const id = (order._id || "").toLowerCase();
-    const matchesProduct = (order.products || []).some((p) =>
-      (p.productName || "").toLowerCase().includes(q),
-    );
-    return id.includes(q) || matchesProduct;
+  useClampOutOfRangePage({
+    page,
+    totalPages: data?.pagination?.totalPages,
+    isPlaceholderData,
+    isLoading,
+    setPage,
   });
+
+  // Prefetch next page
+  useEffect(() => {
+    if (
+      Boolean(userId || email) &&
+      !isPlaceholderData &&
+      pagination.hasNextPage
+    ) {
+      const nextParams = {
+        userId,
+        email,
+        page: page + 1,
+        limit,
+        tab: activeTab,
+        search: urlSearch,
+      };
+      queryClient.prefetchQuery({
+        queryKey: ["myOrders", "paginated", nextParams],
+        queryFn: () => getUserOrders(nextParams),
+      });
+    }
+  }, [
+    userId,
+    email,
+    isPlaceholderData,
+    pagination.hasNextPage,
+    page,
+    limit,
+    activeTab,
+    urlSearch,
+    queryClient,
+  ]);
 
   const handleOpenInvoice = (order) => {
     setSelectedOrder(order);
@@ -129,7 +196,7 @@ const CustomerOrders = () => {
       <section className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
-            <LuFileBox className="text-main" /> My Orders ({orders.length})
+            <LuFileBox className="text-main" /> My Orders ({counts.all})
           </h1>
           <p className="text-xs opacity-65 mt-0.5">
             View order status, download invoices and track courier delivery.
@@ -142,22 +209,20 @@ const CustomerOrders = () => {
 
       {/* Filters & Search */}
       <section className="mb-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div role="tablist" className="tabs tabs-box bg-base-100 p-1 border border-base-300 rounded-xl overflow-x-auto">
+        <div
+          role="tablist"
+          className="tabs tabs-box bg-base-100 p-1 border border-base-300 rounded-xl overflow-x-auto"
+        >
           {TABS.map((tab) => {
-            const count =
-              tab.key === "all"
-                ? orders.length
-                : tab.key === "in_progress"
-                  ? orders.filter((o) =>
-                      ["pending", "confirmed", "processing", "shipped"].includes(o.status),
-                    ).length
-                  : orders.filter((o) => o.status === tab.key).length;
+            const count = counts[tab.key] ?? 0;
 
             return (
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setActiveTab(tab.key)}
+                onClick={() =>
+                  setParams({ tab: tab.key }, { resetPage: true, replace: true })
+                }
                 className={`tab text-xs font-semibold rounded-lg transition-all ${
                   activeTab === tab.key
                     ? "tab-active bg-main text-white shadow-xs"
@@ -184,14 +249,14 @@ const CustomerOrders = () => {
           <input
             type="text"
             placeholder="Search by ID or item..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             className="input input-sm input-bordered w-full pl-9 rounded-lg text-xs"
           />
-          {searchQuery && (
+          {searchInput && (
             <button
               type="button"
-              onClick={() => setSearchQuery("")}
+              onClick={clearSearch}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs opacity-60 hover:opacity-100"
             >
               <LuX className="size-3.5" />
@@ -207,15 +272,15 @@ const CustomerOrders = () => {
             <span className="loading loading-spinner loading-md text-main"></span>
             <p className="text-xs opacity-60 mt-3">Loading your orders...</p>
           </div>
-        ) : filteredOrders.length === 0 ? (
+        ) : orders.length === 0 ? (
           <div className="bg-base-100 rounded-box border border-base-300 p-12 text-center space-y-4 max-w-lg mx-auto my-6">
             <div className="size-16 rounded-full bg-main/10 text-main flex items-center justify-center mx-auto">
               <LuFileBox className="size-8" />
             </div>
             <h3 className="text-lg font-bold">No Orders Found</h3>
             <p className="text-xs opacity-65">
-              {searchQuery
-                ? `No orders matching "${searchQuery}". Try a different keyword.`
+              {urlSearch
+                ? `No orders matching "${urlSearch}". Try a different keyword.`
                 : "You don't have any orders under this tab right now."}
             </p>
             <Link href="/products" className="btn btn-sm btn-main">
@@ -223,8 +288,12 @@ const CustomerOrders = () => {
             </Link>
           </div>
         ) : (
-          <div className="space-y-4">
-            {filteredOrders.map((order) => {
+          <div
+            className={`space-y-4 ${
+              isPlaceholderData ? "opacity-60 transition-opacity" : ""
+            }`}
+          >
+            {orders.map((order) => {
               const status = getStatusBadge(order.status);
               const totalItems = (order.products || []).reduce(
                 (sum, p) => sum + Number(p.quantity || 1),
@@ -256,7 +325,9 @@ const CustomerOrders = () => {
                       </span>
                       <span
                         className={`badge badge-sm badge-outline font-semibold uppercase ${
-                          isPaid ? "badge-success text-success" : "badge-neutral opacity-70"
+                          isPaid
+                            ? "badge-success text-success"
+                            : "badge-neutral opacity-70"
                         }`}
                       >
                         {isPaid ? "Paid" : "Cash on Delivery"}
@@ -271,6 +342,7 @@ const CustomerOrders = () => {
                       {(order.products || []).map((item, idx) => (
                         <div key={idx} className="flex items-center gap-3">
                           {item.image ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
                             <img
                               src={item.image}
                               alt={item.productName}
@@ -303,7 +375,8 @@ const CustomerOrders = () => {
                     <div className="md:col-span-5 flex flex-col md:items-end justify-between gap-3 border-t md:border-t-0 border-base-200 pt-3 md:pt-0">
                       <div className="md:text-right">
                         <span className="text-[11px] opacity-60 block">
-                          Total Amount ({totalItems} {totalItems === 1 ? "item" : "items"})
+                          Total Amount ({totalItems}{" "}
+                          {totalItems === 1 ? "item" : "items"})
                         </span>
                         <span className="text-xl font-bold text-main">
                           <TakaSymbol />
@@ -341,15 +414,26 @@ const CustomerOrders = () => {
                 </div>
               );
             })}
+            <Pagination
+              currentPage={page}
+              totalPages={pagination.totalPages}
+              totalItems={pagination.totalItems}
+              pageSize={limit}
+              hasNextPage={pagination.hasNextPage}
+              hasPrevPage={pagination.hasPrevPage}
+              isFetching={isFetching}
+              isPlaceholderData={isPlaceholderData}
+              onPageChange={(nextPage) => setPage(nextPage)}
+              onPageSizeChange={(nextLimit) => setLimit(nextLimit)}
+              pageSizeOptions={[5, 10, 20]}
+              itemLabel="orders"
+            />
           </div>
         )}
       </section>
 
       {/* Invoice Modal */}
-      <OrderInvoiceModal
-        modalRef={invoiceModalRef}
-        order={selectedOrder}
-      />
+      <OrderInvoiceModal modalRef={invoiceModalRef} order={selectedOrder} />
 
       {/* Tracking Modal */}
       <dialog ref={trackModalRef} className="modal">
@@ -436,11 +520,15 @@ const CustomerOrders = () => {
                 <div className="p-3 bg-base-200 rounded-xl text-xs space-y-1.5 border border-base-300">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold">Courier Provider:</span>
-                    <span>{selectedOrder.courier.provider || "Steadfast Courier"}</span>
+                    <span>
+                      {selectedOrder.courier.provider || "Steadfast Courier"}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between font-mono">
                     <span className="opacity-70">Tracking Code:</span>
-                    <span className="font-bold">{selectedOrder.courier.trackingCode}</span>
+                    <span className="font-bold">
+                      {selectedOrder.courier.trackingCode}
+                    </span>
                   </div>
                   <a
                     href={`https://steadfast.com.bd/t/${selectedOrder.courier.trackingCode}`}

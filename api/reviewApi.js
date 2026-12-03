@@ -20,9 +20,13 @@ export const deleteReview = async (id) => {
 export const deleteReviewAdmin = deleteReview;
 
 export const getAllReviewsAdmin = async (params = {}) => {
-  const query = new URLSearchParams(params).toString();
-  const url = query ? `/reviews/all?${query}` : `/reviews/all`;
-  const res = await api.get(url);
+  const cleanParams = {};
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      cleanParams[key] = value;
+    }
+  });
+  const res = await api.get("/reviews/all", { params: cleanParams });
   return res.data;
 };
 

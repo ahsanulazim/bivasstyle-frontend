@@ -5,6 +5,16 @@ export const getAllShippingRates = async () => {
   return res.data;
 };
 
+export const getPaginatedShippingRates = async ({
+  page = 1,
+  limit = 10,
+} = {}) => {
+  const res = await api.get("/shippingRates/getAllShippingRates", {
+    params: { page, limit },
+  });
+  return res.data;
+};
+
 export const getShippingSettings = async () => {
   const res = await api.get("/shippingRates/getShippingSettings");
   return res.data;

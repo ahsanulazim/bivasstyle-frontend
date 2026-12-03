@@ -5,12 +5,17 @@ import {
   getAllReviewsAdmin,
   toggleReviewApproval,
 } from "@/api/reviewApi";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDebouncedValue } from "@/lib/useUrlPagination";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import moment from "moment";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   LuBadgeCheck,
-  LuCheck,
   LuEye,
   LuEyeOff,
   LuMessageSquare,
@@ -20,23 +25,64 @@ import {
   LuX,
 } from "react-icons/lu";
 import { toast } from "react-toastify";
+import Pagination from "../Pagination";
 
 const ReviewsModerationModal = ({ isOpen, onClose }) => {
   const queryClient = useQueryClient();
   const [ratingFilter, setRatingFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const debouncedSearch = useDebouncedValue(searchQuery, 300);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["adminReviews", ratingFilter, searchQuery],
-    queryFn: () =>
-      getAllReviewsAdmin({
-        rating: ratingFilter !== "all" ? ratingFilter : "",
-        search: searchQuery,
-      }),
+  const queryParams = {
+    page,
+    limit,
+    rating: ratingFilter !== "all" ? ratingFilter : "",
+    search: debouncedSearch.trim(),
+  };
+
+  const { data, isLoading, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ["adminReviews", queryParams],
+    queryFn: () => getAllReviewsAdmin(queryParams),
     enabled: isOpen,
+    placeholderData: keepPreviousData,
   });
 
   const reviews = data?.reviews || [];
+  const pagination = data?.pagination || {
+    currentPage: page,
+    limit,
+    totalItems: reviews.length,
+    totalPages: 1,
+    hasNextPage: false,
+    hasPrevPage: page > 1,
+  };
+
+  // Prefetch next page while modal is open
+  useEffect(() => {
+    if (isOpen && !isPlaceholderData && pagination.hasNextPage) {
+      const nextParams = {
+        page: page + 1,
+        limit,
+        rating: ratingFilter !== "all" ? ratingFilter : "",
+        search: debouncedSearch.trim(),
+      };
+      queryClient.prefetchQuery({
+        queryKey: ["adminReviews", nextParams],
+        queryFn: () => getAllReviewsAdmin(nextParams),
+      });
+    }
+  }, [
+    isOpen,
+    isPlaceholderData,
+    pagination.hasNextPage,
+    page,
+    limit,
+    ratingFilter,
+    debouncedSearch,
+    queryClient,
+  ]);
 
   const toggleMutation = useMutation({
     mutationFn: toggleReviewApproval,
@@ -88,7 +134,10 @@ const ReviewsModerationModal = ({ isOpen, onClose }) => {
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
               placeholder="Search reviewer or comment..."
               className="text-xs grow"
             />
@@ -97,7 +146,10 @@ const ReviewsModerationModal = ({ isOpen, onClose }) => {
           <div className="flex items-center gap-2">
             <select
               value={ratingFilter}
-              onChange={(e) => setRatingFilter(e.target.value)}
+              onChange={(e) => {
+                setRatingFilter(e.target.value);
+                setPage(1);
+              }}
               className="select select-sm rounded-xl text-xs bg-base-100"
             >
               <option value="all">All Star Ratings</option>
@@ -110,8 +162,12 @@ const ReviewsModerationModal = ({ isOpen, onClose }) => {
           </div>
         </div>
 
-        {/* Reviews List Table */}
-        <div className="overflow-y-auto grow space-y-3 pr-1">
+        {/* Reviews List */}
+        <div
+          className={`overflow-y-auto grow space-y-3 pr-1 ${
+            isPlaceholderData ? "opacity-60 transition-opacity" : ""
+          }`}
+        >
           {isLoading ? (
             <div className="py-12 text-center">
               <span className="loading loading-spinner text-main" />
@@ -146,7 +202,6 @@ const ReviewsModerationModal = ({ isOpen, onClose }) => {
                     </div>
 
                     <div className="flex items-center gap-3">
-                      {/* Rating Stars */}
                       <div className="flex items-center text-amber-500 text-xs">
                         {Array.from({ length: 5 }).map((_, i) => (
                           <LuStar
@@ -221,6 +276,27 @@ const ReviewsModerationModal = ({ isOpen, onClose }) => {
             })
           )}
         </div>
+
+        {!isLoading && (
+          <Pagination
+            currentPage={page}
+            totalPages={pagination.totalPages}
+            totalItems={pagination.totalItems}
+            pageSize={limit}
+            hasNextPage={pagination.hasNextPage}
+            hasPrevPage={pagination.hasPrevPage}
+            isFetching={isFetching}
+            isPlaceholderData={isPlaceholderData}
+            onPageChange={(nextPage) => setPage(nextPage)}
+            onPageSizeChange={(nextLimit) => {
+              setLimit(nextLimit);
+              setPage(1);
+            }}
+            itemLabel="reviews"
+            compact
+            className="border-t border-base-200 mt-3"
+          />
+        )}
 
         <div className="modal-action pt-3 border-t border-base-200">
           <button onClick={onClose} className="btn btn-sm btn-ghost">

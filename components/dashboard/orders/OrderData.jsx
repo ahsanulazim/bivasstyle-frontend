@@ -1,15 +1,25 @@
 "use client";
 
-import { getAllOrderData, sendOrderToCourier } from "@/api/orderApi";
+import { getPaginatedOrders, sendOrderToCourier } from "@/api/orderApi";
 import TakaSymbol from "@/components/ui/TakaSymbol";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useClampOutOfRangePage,
+  useUrlPagination,
+  useUrlSearch,
+} from "@/lib/useUrlPagination";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import moment from "moment/moment";
-import { LuCheck, LuEye, LuSearch, LuTrash2, LuTruck } from "react-icons/lu";
-import OrderDeleteModal from "./OrderDeleteModal";
-import { useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { LuCheck, LuEye, LuSearch, LuTrash2, LuTruck } from "react-icons/lu";
 import { toast } from "react-toastify";
+import Pagination from "../Pagination";
+import OrderDeleteModal from "./OrderDeleteModal";
 import { getOrderStatusBadge } from "./orderStatus";
 
 const TABS = [
@@ -21,36 +31,84 @@ const TABS = [
 
 const getStatusBadge = getOrderStatusBadge;
 
-const matchesTab = (order, tab) => {
-  if (tab === "unpaid") return order.paymentStatus !== "paid";
-  if (tab === "pending") return order.status === "pending";
-  if (tab === "completed") return order.status === "delivered";
-  return true;
-};
-
 const OrderData = () => {
   const orderRef = useRef(null);
   const queryClient = useQueryClient();
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  // Active tab lives in the URL (?tab=pending) so it can be linked to and survives refresh
-  const tabParam = searchParams.get("tab");
-  const activeTab = TABS.some((t) => t.key === tabParam) ? tabParam : "all";
-  const setActiveTab = (key) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (key === "all") params.delete("tab");
-    else params.set("tab", key);
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-  };
-  const [searchQuery, setSearchQuery] = useState("");
   const [orderId, setOrderId] = useState(null);
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["orders"],
-    queryFn: getAllOrderData,
+  // URL-synced pagination, tab & search
+  const { page, limit, setPage, setLimit, setParams, getParam } =
+    useUrlPagination({ defaultLimit: 10 });
+
+  const tabParam = getParam("tab", "all");
+  const activeTab = TABS.some((t) => t.key === tabParam) ? tabParam : "all";
+  const urlSearch = getParam("search", "");
+
+  const commitSearch = useCallback(
+    (val) => setParams({ search: val }, { resetPage: true, replace: true }),
+    [setParams],
+  );
+  const { value: searchInput, setValue: setSearchInput } = useUrlSearch(
+    urlSearch,
+    commitSearch,
+    300,
+  );
+
+  const queryParams = {
+    page,
+    limit,
+    tab: activeTab,
+    search: urlSearch,
+  };
+
+  const { data, isLoading, isError, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ["orders", "paginated", queryParams],
+    queryFn: () => getPaginatedOrders(queryParams),
+    placeholderData: keepPreviousData,
   });
+
+  const orders = data?.orders || [];
+  const counts = data?.counts || null;
+  const pagination = data?.pagination || {
+    currentPage: page,
+    limit,
+    totalItems: 0,
+    totalPages: 0,
+    hasNextPage: false,
+    hasPrevPage: page > 1,
+  };
+
+  useClampOutOfRangePage({
+    page,
+    totalPages: data?.pagination?.totalPages,
+    isPlaceholderData,
+    isLoading,
+    setPage,
+  });
+
+  // Prefetch next page for instant transitions
+  useEffect(() => {
+    if (!isPlaceholderData && pagination.hasNextPage) {
+      const nextParams = {
+        page: page + 1,
+        limit,
+        tab: activeTab,
+        search: urlSearch,
+      };
+      queryClient.prefetchQuery({
+        queryKey: ["orders", "paginated", nextParams],
+        queryFn: () => getPaginatedOrders(nextParams),
+      });
+    }
+  }, [
+    isPlaceholderData,
+    pagination.hasNextPage,
+    page,
+    limit,
+    activeTab,
+    urlSearch,
+    queryClient,
+  ]);
 
   const courierMutation = useMutation({
     mutationFn: sendOrderToCourier,
@@ -65,20 +123,6 @@ const OrderData = () => {
     },
   });
 
-  // Tab + Search filtering logic
-  const filteredOrders = data?.orders?.filter((order) => {
-    if (!matchesTab(order, activeTab)) return false;
-
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    const fullName =
-      `${order.customer?.firstName || ""} ${order.customer?.lastName || ""} ${order.customer?.name || ""}`.toLowerCase();
-    const phone = (order.customer?.phone || "").toLowerCase();
-    const idStr = (order._id || "").toLowerCase();
-
-    return fullName.includes(q) || phone.includes(q) || idStr.includes(q);
-  });
-
   return (
     <div>
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -89,13 +133,15 @@ const OrderData = () => {
               key={tab.key}
               role="tab"
               aria-selected={activeTab === tab.key}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() =>
+                setParams({ tab: tab.key }, { resetPage: true, replace: true })
+              }
               className={`tab ${activeTab === tab.key ? "tab-active" : ""}`}
             >
               {tab.label}
-              {data?.orders && (
+              {counts && (
                 <span className="badge badge-xs badge-ghost ml-1.5">
-                  {data.orders.filter((o) => matchesTab(o, tab.key)).length}
+                  {counts[tab.key] ?? 0}
                 </span>
               )}
             </button>
@@ -104,8 +150,8 @@ const OrderData = () => {
         <label className="input rounded-full w-full sm:w-auto">
           <input
             type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search by name, phone, ID..."
           />
           <LuSearch className="h-[1em] opacity-50" />
@@ -127,27 +173,31 @@ const OrderData = () => {
                 <th>Action</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody
+              className={
+                isPlaceholderData ? "opacity-60 transition-opacity" : ""
+              }
+            >
               {isLoading ? (
                 <tr>
-                  <td className="text-center" colSpan={9}>
+                  <td className="text-center py-8" colSpan={9}>
                     <span className="loading loading-spinner"></span>
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
-                  <td className="text-center" colSpan={9}>
+                  <td className="text-center py-8" colSpan={9}>
                     <span className="text-error">Error loading orders</span>
                   </td>
                 </tr>
-              ) : filteredOrders?.length === 0 ? (
+              ) : orders.length === 0 ? (
                 <tr>
                   <td className="text-center py-8 opacity-60" colSpan={9}>
                     <span>No orders found</span>
                   </td>
                 </tr>
               ) : (
-                filteredOrders?.map((order) => {
+                orders.map((order) => {
                   const statusBadge = getStatusBadge(order.status);
                   const isPaid = order.paymentStatus === "paid";
 
@@ -168,7 +218,9 @@ const OrderData = () => {
                         </div>
                       </td>
                       <td>
-                        {order.paymentMethod === "cod" || !order.paymentMethod ? "COD" : order.paymentMethod.toUpperCase()}
+                        {order.paymentMethod === "cod" || !order.paymentMethod
+                          ? "COD"
+                          : order.paymentMethod.toUpperCase()}
                       </td>
                       <td>
                         <div
@@ -255,6 +307,21 @@ const OrderData = () => {
           </table>
           <OrderDeleteModal id={orderId} ref={orderRef} />
         </div>
+        {!isLoading && !isError && (
+          <Pagination
+            currentPage={page}
+            totalPages={pagination.totalPages}
+            totalItems={pagination.totalItems}
+            pageSize={limit}
+            hasNextPage={pagination.hasNextPage}
+            hasPrevPage={pagination.hasPrevPage}
+            isFetching={isFetching}
+            isPlaceholderData={isPlaceholderData}
+            onPageChange={(nextPage) => setPage(nextPage)}
+            onPageSizeChange={(nextLimit) => setLimit(nextLimit)}
+            itemLabel="orders"
+          />
+        )}
       </div>
     </div>
   );

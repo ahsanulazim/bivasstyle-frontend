@@ -1,6 +1,7 @@
 import Action from "@/components/dashboard/attribute/type/Action";
 import TypesTable from "@/components/dashboard/attribute/type/TypesTable";
 import Breadcrumbs from "@/components/dashboard/Breadcrumbs";
+import { Suspense } from "react";
 
 const page = async ({ params }) => {
   const { type } = await params;
@@ -13,7 +14,15 @@ const page = async ({ params }) => {
       />
       <Action type={type} />
       <section>
-        <TypesTable type={type} />
+        <Suspense
+          fallback={
+            <div className="p-16 text-center">
+              <span className="loading loading-spinner loading-md text-main"></span>
+            </div>
+          }
+        >
+          <TypesTable type={type} />
+        </Suspense>
       </section>
     </>
   );

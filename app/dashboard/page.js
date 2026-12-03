@@ -2,7 +2,7 @@
 import AdminDashboard from "@/components/dashboard/AdminDashboard";
 import CustomerDashboard from "@/components/dashboard/CustomerDashboard";
 import { MyContext } from "@/context/MyProvider";
-import { useContext } from "react";
+import { Suspense, useContext } from "react";
 
 const DashboardPage = () => {
   const { newUser, loading } = useContext(MyContext);
@@ -13,7 +13,15 @@ const DashboardPage = () => {
   return newUser?.user?.role === "admin" ? (
     <AdminDashboard />
   ) : (
-    <CustomerDashboard />
+    <Suspense
+      fallback={
+        <div className="p-16 text-center">
+          <span className="loading loading-spinner loading-md text-main"></span>
+        </div>
+      }
+    >
+      <CustomerDashboard />
+    </Suspense>
   );
 };
 

@@ -4,7 +4,7 @@ import Breadcrumbs from "@/components/dashboard/Breadcrumbs";
 import ProductData from "@/components/dashboard/products/ProductData";
 import ReviewsModerationModal from "@/components/dashboard/products/ReviewsModerationModal";
 import Link from "next/link";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { LuMessageSquare, LuPlus } from "react-icons/lu";
 
 const ProductsPage = () => {
@@ -40,7 +40,15 @@ const ProductsPage = () => {
       </div>
 
       {/* Main Products Inventory Table & Tools */}
-      <ProductData />
+      <Suspense
+        fallback={
+          <div className="p-16 text-center">
+            <span className="loading loading-spinner loading-md text-main"></span>
+          </div>
+        }
+      >
+        <ProductData />
+      </Suspense>
 
       {/* Reviews Moderation Modal */}
       <ReviewsModerationModal

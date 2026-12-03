@@ -10,15 +10,39 @@ export const getAllOrderData = async () => {
   return res.data;
 };
 
+export const getPaginatedOrders = async ({
+  page = 1,
+  limit = 10,
+  tab = "all",
+  search = "",
+} = {}) => {
+  const params = { page, limit };
+  if (tab && tab !== "all") params.tab = tab;
+  if (search && search.trim()) params.search = search.trim();
+  const res = await api.get("/orders/getAllOrderData", { params });
+  return res.data;
+};
+
 export const getOrderDetails = async (orderId) => {
   const res = await api.get(`/orders/getOrderDetails?orderId=${orderId}`);
   return res.data;
 };
 
-export const getUserOrders = async ({ userId, email }) => {
-  const res = await api.get("/orders/myOrders", {
-    params: { userId, email },
-  });
+export const getUserOrders = async ({
+  userId,
+  email,
+  page,
+  limit,
+  tab,
+  search,
+}) => {
+  const params = { userId, email };
+  if (page !== undefined) params.page = page;
+  if (limit !== undefined) params.limit = limit;
+  if (tab && tab !== "all") params.tab = tab;
+  if (search && search.trim()) params.search = search.trim();
+
+  const res = await api.get("/orders/myOrders", { params });
   return res.data;
 };
 

@@ -9,40 +9,50 @@ import {
   LuTriangleAlert,
 } from "react-icons/lu";
 
-const ProductInventoryStats = ({ products = [] }) => {
+const ProductInventoryStats = ({ products = [], stats = null }) => {
+  let totalProducts = 0;
   let inStockCount = 0;
   let lowStockCount = 0;
   let outOfStockCount = 0;
   let totalInventoryValue = 0;
 
-  products.forEach((p) => {
-    let stock = 0;
-    if (Array.isArray(p.variantDetails) && p.variantDetails.length > 0) {
-      stock = p.variantDetails.reduce((sum, v) => {
-        if (Array.isArray(v.sizes) && v.sizes.length > 0) {
-          return (
-            sum +
-            v.sizes.reduce((sSum, s) => sSum + Number(s.stock || 0), 0)
-          );
-        }
-        return sum + Number(v.stock || 0);
-      }, 0);
-    } else {
-      stock = Number(p.stock || 0);
-    }
+  if (stats) {
+    totalProducts = Number(stats.totalProducts || 0);
+    inStockCount = Number(stats.inStockCount || 0);
+    lowStockCount = Number(stats.lowStockCount || 0);
+    outOfStockCount = Number(stats.outOfStockCount || 0);
+    totalInventoryValue = Number(stats.totalInventoryValue || 0);
+  } else {
+    totalProducts = products.length;
+    products.forEach((p) => {
+      let stock = 0;
+      if (Array.isArray(p.variantDetails) && p.variantDetails.length > 0) {
+        stock = p.variantDetails.reduce((sum, v) => {
+          if (Array.isArray(v.sizes) && v.sizes.length > 0) {
+            return (
+              sum +
+              v.sizes.reduce((sSum, s) => sSum + Number(s.stock || 0), 0)
+            );
+          }
+          return sum + Number(v.stock || 0);
+        }, 0);
+      } else {
+        stock = Number(p.stock || 0);
+      }
 
-    const price = Number(p.discount || p.price || 0);
-    totalInventoryValue += stock * price;
+      const price = Number(p.discount || p.price || 0);
+      totalInventoryValue += stock * price;
 
-    const threshold = Number(p.lowStockThreshold || 5);
-    if (stock <= 0) {
-      outOfStockCount += 1;
-    } else if (stock <= threshold) {
-      lowStockCount += 1;
-    } else {
-      inStockCount += 1;
-    }
-  });
+      const threshold = Number(p.lowStockThreshold || 5);
+      if (stock <= 0) {
+        outOfStockCount += 1;
+      } else if (stock <= threshold) {
+        lowStockCount += 1;
+      } else {
+        inStockCount += 1;
+      }
+    });
+  }
 
   return (
     <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 mb-5">
@@ -52,7 +62,7 @@ const ProductInventoryStats = ({ products = [] }) => {
           <span className="text-[11px] uppercase tracking-wider font-semibold opacity-60">
             Total Products
           </span>
-          <h3 className="text-xl font-bold mt-1">{products.length}</h3>
+          <h3 className="text-xl font-bold mt-1">{totalProducts}</h3>
         </div>
         <div className="size-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
           <LuBoxes className="size-4" />

@@ -1,14 +1,22 @@
 import OverviewCard from "./OverviewCard";
 
-const OrderOverview = ({ orders = [] }) => {
-  const onTheWayCount = orders.filter((o) =>
-    ["confirmed", "processing", "shipped"].includes(o.status),
-  ).length;
-  const deliveredCount = orders.filter((o) => o.status === "delivered").length;
-  const pendingCount = orders.filter(
-    (o) => o.status === "pending" || o.status === "pending_payment",
-  ).length;
-  const cancelledCount = orders.filter((o) => o.status === "cancelled").length;
+const OrderOverview = ({ orders = [], counts = null }) => {
+  const onTheWayCount =
+    counts?.onTheWay ??
+    orders.filter((o) =>
+      ["confirmed", "processing", "shipped"].includes(o.status),
+    ).length;
+  const deliveredCount =
+    counts?.delivered ??
+    orders.filter((o) => o.status === "delivered").length;
+  const pendingCount =
+    counts?.pending ??
+    orders.filter(
+      (o) => o.status === "pending" || o.status === "pending_payment",
+    ).length;
+  const cancelledCount =
+    counts?.cancelled ??
+    orders.filter((o) => o.status === "cancelled").length;
 
   const overviews = [
     {

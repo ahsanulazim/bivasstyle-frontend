@@ -5,6 +5,19 @@ export const getAllCoupons = async () => {
   return res.data;
 };
 
+export const getPaginatedCoupons = async ({
+  page = 1,
+  limit = 10,
+  status = "all",
+  search = "",
+} = {}) => {
+  const params = { page, limit };
+  if (status && status !== "all") params.status = status;
+  if (search && search.trim()) params.search = search.trim();
+  const res = await api.get("/coupons/all", { params });
+  return res.data;
+};
+
 export const getPublicCoupons = async () => {
   const res = await api.get("/coupons/public");
   return res.data;

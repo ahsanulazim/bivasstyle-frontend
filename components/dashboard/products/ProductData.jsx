@@ -2,25 +2,33 @@
 
 import {
   bulkUpdateProducts,
-  deleteProduct,
+  getPaginatedProducts,
   toggleProductFeatured,
 } from "@/api/productApi";
 import TakaSymbol from "@/components/ui/TakaSymbol";
 import { MyContext } from "@/context/MyProvider";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useClampOutOfRangePage,
+  useUrlPagination,
+  useUrlSearch,
+} from "@/lib/useUrlPagination";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
-import { useContext, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   LuBoxes,
-  LuExternalLink,
-  LuMessageSquare,
-  LuPlus,
   LuSquarePen,
   LuStar,
   LuTrash2,
 } from "react-icons/lu";
 import { toast } from "react-toastify";
+import Pagination from "../Pagination";
 import ProductBulkActionBar from "./ProductBulkActionBar";
 import ProductDeleteModal from "./ProductDeleteModal";
 import ProductFiltersBar from "./ProductFiltersBar";
@@ -31,21 +39,105 @@ import ReviewsModerationModal from "./ReviewsModerationModal";
 const ProductData = () => {
   const queryClient = useQueryClient();
   const deleteModalRef = useRef();
-  const { products = [], productsLoading, categories = [] } =
-    useContext(MyContext);
+  const { categories = [] } = useContext(MyContext);
 
-  // Search & Filter State
-  const [searchQuery, setSearchQuery] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [stockFilter, setStockFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [sortOption, setSortOption] = useState("newest");
+  // URL-synced pagination & filters
+  const { page, limit, setPage, setLimit, setParams, getParam } =
+    useUrlPagination({ defaultLimit: 10 });
+
+  const urlSearch = getParam("search", "");
+  const categoryFilter = getParam("category", "all");
+  const stockFilter = getParam("stock", "all");
+  const statusFilter = getParam("status", "all");
+  const sortOption = getParam("sort", "newest");
+
+  const commitSearch = useCallback(
+    (val) => setParams({ search: val }, { resetPage: true, replace: true }),
+    [setParams],
+  );
+  const { value: searchInput, setValue: setSearchInput } = useUrlSearch(
+    urlSearch,
+    commitSearch,
+    300,
+  );
 
   // Selection & Modals State
   const [selectedProductIds, setSelectedProductIds] = useState([]);
   const [activeDeleteId, setActiveDeleteId] = useState(null);
   const [quickStockProduct, setQuickStockProduct] = useState(null);
   const [isReviewsModalOpen, setIsReviewsModalOpen] = useState(false);
+
+  const queryParams = {
+    page,
+    limit,
+    search: urlSearch,
+    category: categoryFilter,
+    stock: stockFilter,
+    status: statusFilter,
+    sort: sortOption,
+  };
+
+  const {
+    data,
+    isLoading,
+    isError,
+    isFetching,
+    isPlaceholderData,
+  } = useQuery({
+    queryKey: ["products", "paginated", queryParams],
+    queryFn: () => getPaginatedProducts(queryParams),
+    placeholderData: keepPreviousData,
+  });
+
+  const products = data?.products || [];
+  const pagination = data?.pagination || {
+    currentPage: page,
+    limit,
+    totalItems: 0,
+    totalPages: 0,
+    hasNextPage: false,
+    hasPrevPage: page > 1,
+  };
+  const stats = data?.stats || null;
+
+  // Clamp out-of-range page (e.g. ?page=99 or deleting last item on final page)
+  useClampOutOfRangePage({
+    page,
+    totalPages: data?.pagination?.totalPages,
+    isPlaceholderData,
+    isLoading,
+    setPage,
+  });
+
+  // Prefetch next page for instant navigation
+  useEffect(() => {
+    if (!isPlaceholderData && pagination.hasNextPage) {
+      const nextParams = {
+        page: page + 1,
+        limit,
+        search: urlSearch,
+        category: categoryFilter,
+        stock: stockFilter,
+        status: statusFilter,
+        sort: sortOption,
+      };
+      queryClient.prefetchQuery({
+        queryKey: ["products", "paginated", nextParams],
+        queryFn: () => getPaginatedProducts(nextParams),
+      });
+    }
+  }, [
+    isPlaceholderData,
+    pagination.hasNextPage,
+    page,
+    limit,
+    urlSearch,
+    categoryFilter,
+    stockFilter,
+    statusFilter,
+    sortOption,
+    queryClient,
+  ]);
 
   // Helper to compute total stock
   const getTotalStock = (product) => {
@@ -90,79 +182,18 @@ const ProductData = () => {
     },
   });
 
-  // Filter & Sort Logic
-  const filteredProducts = useMemo(() => {
-    let result = [...products];
+  // Bulk Selection Handlers (scoped to current visible page for Select All)
+  const pageProductIds = products.map((p) => p._id);
 
-    // Search filter
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      result = result.filter(
-        (p) =>
-          (p.productName || "").toLowerCase().includes(q) ||
-          (p.sku || "").toLowerCase().includes(q) ||
-          (p.barcode || "").toLowerCase().includes(q),
-      );
-    }
-
-    // Category filter
-    if (categoryFilter !== "all") {
-      result = result.filter((p) => p.category === categoryFilter);
-    }
-
-    // Publication Status filter
-    if (statusFilter !== "all") {
-      result = result.filter(
-        (p) => (p.status || "published").toLowerCase() === statusFilter,
-      );
-    }
-
-    // Stock Status filter
-    if (stockFilter !== "all") {
-      result = result.filter((p) => {
-        const stock = getTotalStock(p);
-        const threshold = Number(p.lowStockThreshold || 5);
-        if (stockFilter === "out") return stock <= 0;
-        if (stockFilter === "low") return stock > 0 && stock <= threshold;
-        if (stockFilter === "in") return stock > threshold;
-        return true;
-      });
-    }
-
-    // Sorting
-    result.sort((a, b) => {
-      if (sortOption === "price-asc") {
-        return Number(a.price || 0) - Number(b.price || 0);
-      }
-      if (sortOption === "price-desc") {
-        return Number(b.price || 0) - Number(a.price || 0);
-      }
-      if (sortOption === "stock-asc") {
-        return getTotalStock(a) - getTotalStock(b);
-      }
-      if (sortOption === "stock-desc") {
-        return getTotalStock(b) - getTotalStock(a);
-      }
-      // Default: Newest
-      return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    });
-
-    return result;
-  }, [
-    products,
-    searchQuery,
-    categoryFilter,
-    statusFilter,
-    stockFilter,
-    sortOption,
-  ]);
-
-  // Bulk Selection Handlers
   const handleSelectAll = (e) => {
     if (e.target.checked) {
-      setSelectedProductIds(filteredProducts.map((p) => p._id));
+      setSelectedProductIds((prev) =>
+        Array.from(new Set([...prev, ...pageProductIds])),
+      );
     } else {
-      setSelectedProductIds([]);
+      setSelectedProductIds((prev) =>
+        prev.filter((id) => !pageProductIds.includes(id)),
+      );
     }
   };
 
@@ -194,34 +225,42 @@ const ProductData = () => {
   };
 
   const handleResetFilters = () => {
-    setSearchQuery("");
-    setCategoryFilter("all");
-    setStockFilter("all");
-    setStatusFilter("all");
-    setSortOption("newest");
+    setSearchInput("");
+    setParams(
+      {
+        search: "",
+        category: "all",
+        stock: "all",
+        status: "all",
+        sort: "",
+      },
+      { resetPage: true, replace: true },
+    );
   };
 
   const allSelected =
-    filteredProducts.length > 0 &&
-    filteredProducts.every((p) => selectedProductIds.includes(p._id));
+    pageProductIds.length > 0 &&
+    pageProductIds.every((id) => selectedProductIds.includes(id));
 
   return (
     <div>
       {/* 1. Inventory Summary Cards */}
-      <ProductInventoryStats products={products} />
+      <ProductInventoryStats stats={stats} products={products} />
 
       {/* 2. Search & Filters Bar */}
       <ProductFiltersBar
-        searchQuery={searchQuery}
-        setSearchQuery={setSearchQuery}
+        searchQuery={searchInput}
+        setSearchQuery={setSearchInput}
         categoryFilter={categoryFilter}
-        setCategoryFilter={setCategoryFilter}
+        setCategoryFilter={(val) => setParams({ category: val })}
         stockFilter={stockFilter}
-        setStockFilter={setStockFilter}
+        setStockFilter={(val) => setParams({ stock: val })}
         statusFilter={statusFilter}
-        setStatusFilter={setStatusFilter}
+        setStatusFilter={(val) => setParams({ status: val })}
         sortOption={sortOption}
-        setSortOption={setSortOption}
+        setSortOption={(val) =>
+          setParams({ sort: val === "newest" ? "" : val })
+        }
         categories={categories}
         onReset={handleResetFilters}
       />
@@ -258,14 +297,24 @@ const ProductData = () => {
               <th className="text-right">Actions</th>
             </tr>
           </thead>
-          <tbody>
-            {productsLoading ? (
+          <tbody
+            className={
+              isPlaceholderData ? "opacity-60 transition-opacity" : ""
+            }
+          >
+            {isLoading ? (
               <tr>
                 <td colSpan="9" className="text-center py-10">
                   <span className="loading loading-spinner text-main" />
                 </td>
               </tr>
-            ) : filteredProducts.length === 0 ? (
+            ) : isError ? (
+              <tr>
+                <td colSpan="9" className="text-center py-10 text-error text-xs">
+                  Failed to load products. Please try again.
+                </td>
+              </tr>
+            ) : products.length === 0 ? (
               <tr>
                 <td
                   colSpan="9"
@@ -275,10 +324,12 @@ const ProductData = () => {
                 </td>
               </tr>
             ) : (
-              filteredProducts.map((product) => {
+              products.map((product) => {
                 const totalStock = getTotalStock(product);
                 const isSelected = selectedProductIds.includes(product._id);
-                const sellingPrice = Number(product.discount || product.price || 0);
+                const sellingPrice = Number(
+                  product.discount || product.price || 0,
+                );
                 const costPrice = Number(product.costPrice || 0);
                 const profitMargin =
                   costPrice > 0 && sellingPrice > costPrice
@@ -463,6 +514,23 @@ const ProductData = () => {
           </tbody>
         </table>
       </div>
+
+      {/* Pagination */}
+      {!isLoading && !isError && (
+        <Pagination
+          currentPage={page}
+          totalPages={pagination.totalPages}
+          totalItems={pagination.totalItems}
+          pageSize={limit}
+          hasNextPage={pagination.hasNextPage}
+          hasPrevPage={pagination.hasPrevPage}
+          isFetching={isFetching}
+          isPlaceholderData={isPlaceholderData}
+          onPageChange={(nextPage) => setPage(nextPage)}
+          onPageSizeChange={(nextLimit) => setLimit(nextLimit)}
+          itemLabel="products"
+        />
+      )}
 
       {/* Delete Confirmation Modal */}
       <ProductDeleteModal ref={deleteModalRef} id={activeDeleteId} />

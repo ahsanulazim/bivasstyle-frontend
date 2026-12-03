@@ -1,5 +1,6 @@
 import Breadcrumbs from "@/components/dashboard/Breadcrumbs";
 import UsersData from "@/components/dashboard/users/UsersData";
+import { Suspense } from "react";
 
 const page = () => {
   return (
@@ -10,7 +11,15 @@ const page = () => {
         <p className="text-sm opacity-50">All registered users of Bivas Style</p>
       </section>
       <section>
-        <UsersData />
+        <Suspense
+          fallback={
+            <div className="p-16 text-center">
+              <span className="loading loading-spinner loading-md text-main"></span>
+            </div>
+          }
+        >
+          <UsersData />
+        </Suspense>
       </section>
     </>
   );

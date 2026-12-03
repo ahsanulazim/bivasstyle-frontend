@@ -5,6 +5,17 @@ export const getAllCategories = async () => {
   return res.data;
 };
 
+export const getPaginatedCategories = async ({
+  page = 1,
+  limit = 10,
+  search = "",
+} = {}) => {
+  const params = { page, limit };
+  if (search && search.trim()) params.search = search.trim();
+  const res = await api.get("/category/getAllCategories", { params });
+  return res.data;
+};
+
 export const createCategory = async (categoryData) => {
   const res = await api.post("/category/createCategory", categoryData);
   return res.data;

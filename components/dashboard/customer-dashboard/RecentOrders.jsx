@@ -4,13 +4,18 @@ import TakaSymbol from "@/components/ui/TakaSymbol";
 import moment from "moment";
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { LuEye, LuPrinter } from "react-icons/lu";
+import { LuPrinter } from "react-icons/lu";
 import OrderInvoiceModal from "../orders/order/OrderInvoiceModal";
+import Pagination from "../Pagination";
 import SettingsCard from "../settings/SettingsCard";
 
 const RecentOrders = ({
   orders = [],
   isLoading,
+  isFetching = false,
+  isPlaceholderData = false,
+  pagination = null,
+  onPageChange,
   selectedOrderId,
   onSelectOrder,
 }) => {
@@ -51,7 +56,11 @@ const RecentOrders = ({
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody
+                className={
+                  isPlaceholderData ? "opacity-60 transition-opacity" : ""
+                }
+              >
                 {orders.map((order) => {
                   const isSelected = selectedOrderId === order._id;
                   const totalQty = (order.products || []).reduce(
@@ -122,6 +131,21 @@ const RecentOrders = ({
                 })}
               </tbody>
             </table>
+            {pagination && (
+              <Pagination
+                currentPage={pagination.currentPage}
+                totalPages={pagination.totalPages}
+                totalItems={pagination.totalItems}
+                pageSize={pagination.limit}
+                hasNextPage={pagination.hasNextPage}
+                hasPrevPage={pagination.hasPrevPage}
+                isFetching={isFetching}
+                isPlaceholderData={isPlaceholderData}
+                onPageChange={onPageChange}
+                itemLabel="orders"
+                compact
+              />
+            )}
           </div>
         )}
       </SettingsCard>

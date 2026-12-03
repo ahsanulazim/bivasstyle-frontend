@@ -3,7 +3,7 @@
 import Breadcrumbs from "@/components/dashboard/Breadcrumbs";
 import CategoryData from "@/components/dashboard/category/CategoryData";
 import CategoryModal from "@/components/dashboard/category/CategoryModal";
-import { useRef } from "react";
+import { Suspense, useRef } from "react";
 import { LuPlus } from "react-icons/lu";
 
 const CategoriesPage = () => {
@@ -30,7 +30,15 @@ const CategoriesPage = () => {
         </div>
       </section>
       <section>
-        <CategoryData />
+        <Suspense
+          fallback={
+            <div className="p-16 text-center">
+              <span className="loading loading-spinner loading-md text-main"></span>
+            </div>
+          }
+        >
+          <CategoryData />
+        </Suspense>
       </section>
     </>
   );

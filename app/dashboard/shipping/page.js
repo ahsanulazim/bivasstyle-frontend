@@ -4,7 +4,7 @@ import Breadcrumbs from "@/components/dashboard/Breadcrumbs";
 import AddRateForm from "@/components/dashboard/shipping/AddRateForm";
 import GlobalFlatRateCard from "@/components/dashboard/shipping/GlobalFlatRateCard";
 import ShippingData from "@/components/dashboard/shipping/ShippingData";
-import { useRef } from "react";
+import { Suspense, useRef } from "react";
 import { LuPlus } from "react-icons/lu";
 
 const Shipping = () => {
@@ -36,7 +36,15 @@ const Shipping = () => {
             Configure rates per courier, region, or set individual flat rates.
           </span>
         </div>
-        <ShippingData />
+        <Suspense
+          fallback={
+            <div className="p-16 text-center">
+              <span className="loading loading-spinner loading-md text-main"></span>
+            </div>
+          }
+        >
+          <ShippingData />
+        </Suspense>
       </section>
     </>
   );

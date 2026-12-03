@@ -1,19 +1,70 @@
 "use client";
 
-import { deleteShippingRate } from "@/api/shippingApi";
+import {
+  deleteShippingRate,
+  getPaginatedShippingRates,
+} from "@/api/shippingApi";
 import TakaSymbol from "@/components/ui/TakaSymbol";
-import { MyContext } from "@/context/MyProvider";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useClampOutOfRangePage,
+  useUrlPagination,
+} from "@/lib/useUrlPagination";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import Image from "next/image";
-import { useContext, useState } from "react";
+import { useEffect, useState } from "react";
 import { LuSquarePen, LuTrash2 } from "react-icons/lu";
 import { toast } from "react-toastify";
+import Pagination from "../Pagination";
 import EditRateModal from "./EditRateModal";
 
 const ShippingData = () => {
-  const { shippingRates, shippingRatesLoading } = useContext(MyContext);
   const [editingRate, setEditingRate] = useState(null);
   const queryClient = useQueryClient();
+
+  const { page, limit, setPage, setLimit } = useUrlPagination({
+    defaultLimit: 10,
+  });
+
+  const queryParams = { page, limit };
+
+  const { data, isLoading, isError, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ["shippingRates", "paginated", queryParams],
+    queryFn: () => getPaginatedShippingRates(queryParams),
+    placeholderData: keepPreviousData,
+  });
+
+  const shippingRates = data?.shippingRates || [];
+  const pagination = data?.pagination || {
+    currentPage: page,
+    limit,
+    totalItems: 0,
+    totalPages: 0,
+    hasNextPage: false,
+    hasPrevPage: page > 1,
+  };
+
+  useClampOutOfRangePage({
+    page,
+    totalPages: data?.pagination?.totalPages,
+    isPlaceholderData,
+    isLoading,
+    setPage,
+  });
+
+  useEffect(() => {
+    if (!isPlaceholderData && pagination.hasNextPage) {
+      const nextParams = { page: page + 1, limit };
+      queryClient.prefetchQuery({
+        queryKey: ["shippingRates", "paginated", nextParams],
+        queryFn: () => getPaginatedShippingRates(nextParams),
+      });
+    }
+  }, [isPlaceholderData, pagination.hasNextPage, page, limit, queryClient]);
 
   const { mutate: handleDelete, isPending: isDeleting } = useMutation({
     mutationFn: deleteShippingRate,
@@ -52,17 +103,32 @@ const ShippingData = () => {
               <th>Action</th>
             </tr>
           </thead>
-          <tbody>
-            {shippingRatesLoading ? (
+          <tbody
+            className={
+              isPlaceholderData ? "opacity-60 transition-opacity" : ""
+            }
+          >
+            {isLoading ? (
               <tr>
                 <td colSpan={8} className="text-center py-6">
-                  <span className="loading loading-spinner"></span> Loading shipping rates...
+                  <span className="loading loading-spinner"></span> Loading
+                  shipping rates...
                 </td>
               </tr>
-            ) : !shippingRates || shippingRates.length === 0 ? (
+            ) : isError ? (
               <tr>
-                <td colSpan={8} className="text-center py-6 text-base-content/60">
-                  No shipping rates found. Click &quot;Add Courier Rate&quot; to create one.
+                <td colSpan={8} className="text-center py-6 text-error">
+                  Failed to load shipping rates.
+                </td>
+              </tr>
+            ) : shippingRates.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={8}
+                  className="text-center py-6 text-base-content/60"
+                >
+                  No shipping rates found. Click &quot;Add Courier Rate&quot; to
+                  create one.
                 </td>
               </tr>
             ) : (
@@ -87,7 +153,9 @@ const ShippingData = () => {
                           </span>
                         </div>
                       ) : (
-                        <span className="font-semibold">{rate.companyName}</span>
+                        <span className="font-semibold">
+                          {rate.companyName}
+                        </span>
                       )}
                     </td>
                     <td>
@@ -156,32 +224,48 @@ const ShippingData = () => {
                         </span>
                       </div>
                     </td>
-                  <td>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => setEditingRate(rate)}
-                        className="btn btn-circle btn-sm btn-soft btn-info"
-                        title="Edit Rate"
-                      >
-                        <LuSquarePen className="size-4" />
-                      </button>
-                      <button
-                        onClick={() => confirmDelete(rate)}
-                        disabled={isDeleting}
-                        className="btn btn-circle btn-sm btn-soft btn-error"
-                        title="Delete Rate"
-                      >
-                        <LuTrash2 className="size-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })
-          )}
-        </tbody>
+                    <td>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => setEditingRate(rate)}
+                          className="btn btn-circle btn-sm btn-soft btn-info"
+                          title="Edit Rate"
+                        >
+                          <LuSquarePen className="size-4" />
+                        </button>
+                        <button
+                          onClick={() => confirmDelete(rate)}
+                          disabled={isDeleting}
+                          className="btn btn-circle btn-sm btn-soft btn-error"
+                          title="Delete Rate"
+                        >
+                          <LuTrash2 className="size-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
         </table>
       </div>
+
+      {!isLoading && !isError && (
+        <Pagination
+          currentPage={page}
+          totalPages={pagination.totalPages}
+          totalItems={pagination.totalItems}
+          pageSize={limit}
+          hasNextPage={pagination.hasNextPage}
+          hasPrevPage={pagination.hasPrevPage}
+          isFetching={isFetching}
+          isPlaceholderData={isPlaceholderData}
+          onPageChange={(nextPage) => setPage(nextPage)}
+          onPageSizeChange={(nextLimit) => setLimit(nextLimit)}
+          itemLabel="shipping rates"
+        />
+      )}
 
       {editingRate && (
         <EditRateModal

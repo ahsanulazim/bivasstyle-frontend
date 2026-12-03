@@ -43,6 +43,28 @@ export const getAllProducts = async () => {
   return res.json();
 };
 
+export const getPaginatedProducts = async ({
+  page = 1,
+  limit = 10,
+  search = "",
+  category = "all",
+  stock = "all",
+  status = "all",
+  sort = "newest",
+  ids = "",
+} = {}) => {
+  const params = { page, limit };
+  if (search && search.trim()) params.search = search.trim();
+  if (category && category !== "all") params.category = category;
+  if (stock && stock !== "all") params.stock = stock;
+  if (status && status !== "all") params.status = status;
+  if (sort && sort !== "newest") params.sort = sort;
+  if (ids) params.ids = Array.isArray(ids) ? ids.join(",") : ids;
+
+  const res = await api.get("/products/getAllProducts", { params });
+  return res.data;
+};
+
 export const getNewArrivals = async () => {
   const res = await fetch(
     `${process.env.NEXT_PUBLIC_SERVER_URL}/products/getNewArrivals`,

@@ -3,10 +3,10 @@
 import AddAttributeModalTwo from "@/components/dashboard/attribute/AddAttributeModalTwo";
 import AttributeTableTwo from "@/components/dashboard/attribute/AttributeTableTwo";
 import Breadcrumbs from "@/components/dashboard/Breadcrumbs";
-import { useRef } from "react";
+import { Suspense, useRef } from "react";
 import { LuPlus } from "react-icons/lu";
 
-const page = () => {
+const AttributesPage = () => {
   const attributeRef = useRef();
 
   return (
@@ -30,10 +30,18 @@ const page = () => {
         </div>
       </section>
       <section>
-        <AttributeTableTwo />
+        <Suspense
+          fallback={
+            <div className="p-16 text-center">
+              <span className="loading loading-spinner loading-md text-main"></span>
+            </div>
+          }
+        >
+          <AttributeTableTwo />
+        </Suspense>
       </section>
     </>
   );
 };
 
-export default page;
+export default AttributesPage;

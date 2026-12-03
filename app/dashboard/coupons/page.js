@@ -4,16 +4,35 @@ import {
   applyBulkProductDiscount,
   createCoupon,
   deleteCoupon,
-  getAllCoupons,
+  getPaginatedCoupons,
   toggleCouponStatus,
   updateCoupon,
 } from "@/api/couponApi";
+import { getPaginatedProducts } from "@/api/productApi";
 import Breadcrumbs from "@/components/dashboard/Breadcrumbs";
+import Pagination from "@/components/dashboard/Pagination";
 import TakaSymbol from "@/components/ui/TakaSymbol";
 import { MyContext } from "@/context/MyProvider";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useClampOutOfRangePage,
+  useUrlPagination,
+  useUrlSearch,
+} from "@/lib/useUrlPagination";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import moment from "moment";
-import { useContext, useMemo, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   LuCheck,
   LuCopy,
@@ -76,13 +95,46 @@ const getCouponComputedStatus = (coupon) => {
   return { key: "active", label: "Active", badge: "badge-success" };
 };
 
-const CouponsPage = () => {
+const CouponsContent = () => {
   const queryClient = useQueryClient();
   const { categories = [], products = [] } = useContext(MyContext);
 
-  const [activeMainTab, setActiveMainTab] = useState("coupons"); // "coupons" | "bulk"
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  // URL-synced state for Promo Codes tab
+  const {
+    page: couponsPage,
+    limit: couponsPageSize,
+    setPage: setCouponsPage,
+    setLimit: setCouponsPageSize,
+    setParams,
+    getParam,
+  } = useUrlPagination({ defaultLimit: 10 });
+
+  // URL-synced state for Bulk Flash Sale preview tab
+  const {
+    page: bulkPage,
+    limit: bulkPageSize,
+    setPage: setBulkPage,
+    setLimit: setBulkPageSize,
+  } = useUrlPagination({
+    defaultLimit: 10,
+    pageParam: "bulkPage",
+    limitParam: "bulkLimit",
+  });
+
+  const activeMainTab = getParam("tab", "coupons") === "bulk" ? "bulk" : "coupons";
+  const statusFilter = getParam("status", "all");
+  const urlSearch = getParam("search", "");
+
+  const commitSearch = useCallback(
+    (val) => setParams({ search: val }, { resetPage: true, replace: true }),
+    [setParams],
+  );
+  const { value: searchInput, setValue: setSearchInput } = useUrlSearch(
+    urlSearch,
+    commitSearch,
+    300,
+  );
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCouponId, setEditingCouponId] = useState(null);
   const [formData, setFormData] = useState(INITIAL_FORM);
@@ -95,51 +147,70 @@ const CouponsPage = () => {
   const [bulkAction, setBulkAction] = useState("percentage");
   const [bulkValue, setBulkValue] = useState("");
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["coupons"],
-    queryFn: getAllCoupons,
+  const couponQueryParams = {
+    page: couponsPage,
+    limit: couponsPageSize,
+    status: statusFilter,
+    search: urlSearch,
+  };
+
+  const {
+    data,
+    isLoading,
+    isFetching: couponsFetching,
+    isPlaceholderData: couponsIsPlaceholder,
+  } = useQuery({
+    queryKey: ["coupons", "paginated", couponQueryParams],
+    queryFn: () => getPaginatedCoupons(couponQueryParams),
+    placeholderData: keepPreviousData,
   });
 
   const coupons = data?.coupons || [];
+  const couponsPagination = data?.pagination || {
+    currentPage: couponsPage,
+    limit: couponsPageSize,
+    totalItems: 0,
+    totalPages: 0,
+    hasNextPage: false,
+    hasPrevPage: couponsPage > 1,
+  };
+  const stats = data?.stats || {
+    total: 0,
+    activeCount: 0,
+    totalRedemptions: 0,
+    totalSavings: 0,
+  };
 
-  // Summary metrics
-  const stats = useMemo(() => {
-    const activeCount = coupons.filter(
-      (c) => getCouponComputedStatus(c).key === "active",
-    ).length;
-    const totalRedemptions = coupons.reduce(
-      (sum, c) => sum + Number(c.usedCount || 0),
-      0,
-    );
-    const totalSavings = coupons.reduce(
-      (sum, c) => sum + Number(c.totalDiscountGiven || 0),
-      0,
-    );
-    return {
-      total: coupons.length,
-      activeCount,
-      totalRedemptions,
-      totalSavings,
-    };
-  }, [coupons]);
+  useClampOutOfRangePage({
+    page: couponsPage,
+    totalPages: data?.pagination?.totalPages,
+    isPlaceholderData: couponsIsPlaceholder,
+    isLoading,
+    setPage: setCouponsPage,
+  });
 
-  const filteredCoupons = useMemo(() => {
-    return coupons.filter((coupon) => {
-      const computed = getCouponComputedStatus(coupon);
-      if (statusFilter !== "all" && computed.key !== statusFilter) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        return (
-          coupon.code?.toLowerCase().includes(q) ||
-          coupon.title?.toLowerCase().includes(q) ||
-          coupon.description?.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [coupons, statusFilter, searchQuery]);
+  useEffect(() => {
+    if (!couponsIsPlaceholder && couponsPagination.hasNextPage) {
+      const nextParams = {
+        page: couponsPage + 1,
+        limit: couponsPageSize,
+        status: statusFilter,
+        search: urlSearch,
+      };
+      queryClient.prefetchQuery({
+        queryKey: ["coupons", "paginated", nextParams],
+        queryFn: () => getPaginatedCoupons(nextParams),
+      });
+    }
+  }, [
+    couponsIsPlaceholder,
+    couponsPagination.hasNextPage,
+    couponsPage,
+    couponsPageSize,
+    statusFilter,
+    urlSearch,
+    queryClient,
+  ]);
 
   // Mutations
   const saveMutation = useMutation({
@@ -289,19 +360,93 @@ const CouponsPage = () => {
     saveMutation.mutate(formData);
   };
 
-  // Preview products affected by Bulk Discount
-  const affectedBulkProducts = useMemo(() => {
-    if (bulkScope === "all") return products;
-    if (bulkScope === "category") {
-      return bulkCategory
-        ? products.filter((p) => p.category === bulkCategory)
-        : [];
+  // Server-side paginated Live Price Impact Preview query for Bulk Discount tab
+  const bulkQueryEnabled =
+    activeMainTab === "bulk" &&
+    (bulkScope === "all" ||
+      (bulkScope === "category" && Boolean(bulkCategory)) ||
+      (bulkScope === "products" && bulkSelectedProducts.length > 0));
+
+  const bulkSelectedIdsKey = bulkSelectedProducts.join(",");
+  const bulkQueryParams = {
+    page: bulkPage,
+    limit: bulkPageSize,
+    category: bulkScope === "category" ? bulkCategory : "all",
+    ids: bulkScope === "products" ? bulkSelectedIdsKey : "",
+  };
+
+  const {
+    data: bulkPreviewData,
+    isLoading: bulkPreviewLoading,
+    isFetching: bulkPreviewFetching,
+    isPlaceholderData: bulkPreviewIsPlaceholder,
+  } = useQuery({
+    queryKey: ["products", "bulkPreview", bulkQueryParams],
+    queryFn: () => getPaginatedProducts(bulkQueryParams),
+    enabled: bulkQueryEnabled,
+    placeholderData: keepPreviousData,
+  });
+
+  const bulkPreviewProducts = bulkQueryEnabled
+    ? bulkPreviewData?.products || []
+    : [];
+  const bulkPagination = bulkQueryEnabled
+    ? bulkPreviewData?.pagination || {
+        currentPage: bulkPage,
+        limit: bulkPageSize,
+        totalItems: 0,
+        totalPages: 0,
+        hasNextPage: false,
+        hasPrevPage: bulkPage > 1,
+      }
+    : {
+        currentPage: 1,
+        limit: bulkPageSize,
+        totalItems: 0,
+        totalPages: 0,
+        hasNextPage: false,
+        hasPrevPage: false,
+      };
+  const affectedBulkCount = bulkPagination.totalItems;
+
+  useClampOutOfRangePage({
+    page: bulkPage,
+    totalPages: bulkQueryEnabled
+      ? bulkPreviewData?.pagination?.totalPages
+      : undefined,
+    isPlaceholderData: bulkPreviewIsPlaceholder,
+    isLoading: bulkPreviewLoading,
+    setPage: setBulkPage,
+  });
+
+  useEffect(() => {
+    if (
+      bulkQueryEnabled &&
+      !bulkPreviewIsPlaceholder &&
+      bulkPagination.hasNextPage
+    ) {
+      const nextParams = {
+        page: bulkPage + 1,
+        limit: bulkPageSize,
+        category: bulkScope === "category" ? bulkCategory : "all",
+        ids: bulkScope === "products" ? bulkSelectedIdsKey : "",
+      };
+      queryClient.prefetchQuery({
+        queryKey: ["products", "bulkPreview", nextParams],
+        queryFn: () => getPaginatedProducts(nextParams),
+      });
     }
-    if (bulkScope === "products") {
-      return products.filter((p) => bulkSelectedProducts.includes(p._id));
-    }
-    return [];
-  }, [products, bulkScope, bulkCategory, bulkSelectedProducts]);
+  }, [
+    bulkQueryEnabled,
+    bulkPreviewIsPlaceholder,
+    bulkPagination.hasNextPage,
+    bulkPage,
+    bulkPageSize,
+    bulkScope,
+    bulkCategory,
+    bulkSelectedIdsKey,
+    queryClient,
+  ]);
 
   const discountedProductsCount = useMemo(() => {
     return products.filter(
@@ -349,7 +494,9 @@ const CouponsPage = () => {
             <button
               type="button"
               role="tab"
-              onClick={() => setActiveMainTab("coupons")}
+              onClick={() =>
+                setParams({ tab: "" }, { resetPage: false, replace: true })
+              }
               className={`tab gap-1.5 font-medium ${
                 activeMainTab === "coupons" ? "tab-active" : ""
               }`}
@@ -359,7 +506,9 @@ const CouponsPage = () => {
             <button
               type="button"
               role="tab"
-              onClick={() => setActiveMainTab("bulk")}
+              onClick={() =>
+                setParams({ tab: "bulk" }, { resetPage: false, replace: true })
+              }
               className={`tab gap-1.5 font-medium ${
                 activeMainTab === "bulk" ? "tab-active" : ""
               }`}
@@ -461,7 +610,12 @@ const CouponsPage = () => {
                   key={t.key}
                   type="button"
                   role="tab"
-                  onClick={() => setStatusFilter(t.key)}
+                  onClick={() =>
+                    setParams(
+                      { status: t.key },
+                      { resetPage: true, replace: true },
+                    )
+                  }
                   className={`tab text-xs ${
                     statusFilter === t.key ? "tab-active" : ""
                   }`}
@@ -476,8 +630,8 @@ const CouponsPage = () => {
               <input
                 type="search"
                 placeholder="Search code or campaign..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
                 className="grow"
               />
             </label>
@@ -497,14 +651,18 @@ const CouponsPage = () => {
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody
+                className={
+                  couponsIsPlaceholder ? "opacity-60 transition-opacity" : ""
+                }
+              >
                 {isLoading ? (
                   <tr>
                     <td colSpan={8} className="text-center py-8">
                       <span className="loading loading-spinner"></span>
                     </td>
                   </tr>
-                ) : filteredCoupons.length === 0 ? (
+                ) : coupons.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="text-center py-10 opacity-60">
                       No coupons found. Click &ldquo;Create Coupon&rdquo; to
@@ -512,7 +670,7 @@ const CouponsPage = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredCoupons.map((coupon) => {
+                  coupons.map((coupon) => {
                     const statusInfo = getCouponComputedStatus(coupon);
                     return (
                       <tr key={coupon._id} className="hover:bg-base-200/40">
@@ -719,6 +877,22 @@ const CouponsPage = () => {
               </tbody>
             </table>
           </div>
+
+          {!isLoading && (
+            <Pagination
+              currentPage={couponsPage}
+              totalPages={couponsPagination.totalPages}
+              totalItems={couponsPagination.totalItems}
+              pageSize={couponsPageSize}
+              hasNextPage={couponsPagination.hasNextPage}
+              hasPrevPage={couponsPagination.hasPrevPage}
+              isFetching={couponsFetching}
+              isPlaceholderData={couponsIsPlaceholder}
+              onPageChange={(nextPage) => setCouponsPage(nextPage)}
+              onPageSizeChange={(nextLimit) => setCouponsPageSize(nextLimit)}
+              itemLabel="coupons"
+            />
+          )}
         </div>
       )}
 
@@ -757,7 +931,10 @@ const CouponsPage = () => {
                   <button
                     key={opt.key}
                     type="button"
-                    onClick={() => setBulkScope(opt.key)}
+                    onClick={() => {
+                      setBulkScope(opt.key);
+                      setBulkPage(1, { replace: true });
+                    }}
                     className={`btn btn-sm ${
                       bulkScope === opt.key ? "btn-main" : "btn-outline"
                     }`}
@@ -776,7 +953,10 @@ const CouponsPage = () => {
                 <select
                   className="select select-bordered w-full"
                   value={bulkCategory}
-                  onChange={(e) => setBulkCategory(e.target.value)}
+                  onChange={(e) => {
+                    setBulkCategory(e.target.value);
+                    setBulkPage(1, { replace: true });
+                  }}
                   required
                 >
                   <option value="">-- Select a Category --</option>
@@ -882,8 +1062,7 @@ const CouponsPage = () => {
             <button
               type="submit"
               disabled={
-                bulkDiscountMutation.isPending ||
-                affectedBulkProducts.length === 0
+                bulkDiscountMutation.isPending || affectedBulkCount === 0
               }
               className={`btn w-full ${
                 bulkAction === "clear" ? "btn-error" : "btn-main"
@@ -892,9 +1071,9 @@ const CouponsPage = () => {
               {bulkDiscountMutation.isPending ? (
                 <span className="loading loading-spinner loading-sm"></span>
               ) : bulkAction === "clear" ? (
-                `Remove Discounts from ${affectedBulkProducts.length} Product(s)`
+                `Remove Discounts from ${affectedBulkCount} Product(s)`
               ) : (
-                `Apply Discount to ${affectedBulkProducts.length} Product(s)`
+                `Apply Discount to ${affectedBulkCount} Product(s)`
               )}
             </button>
           </form>
@@ -904,8 +1083,7 @@ const CouponsPage = () => {
             <div className="flex items-center justify-between mb-3">
               <div>
                 <h3 className="font-bold text-lg">
-                  Live Price Impact Preview ({affectedBulkProducts.length}{" "}
-                  Products)
+                  Live Price Impact Preview ({affectedBulkCount} Products)
                 </h3>
                 <p className="text-xs opacity-60">
                   Preview how regular prices and variant prices will change.
@@ -924,8 +1102,20 @@ const CouponsPage = () => {
                     <th>New Sale Price (Preview)</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {affectedBulkProducts.length === 0 ? (
+                <tbody
+                  className={
+                    bulkPreviewIsPlaceholder
+                      ? "opacity-60 transition-opacity"
+                      : ""
+                  }
+                >
+                  {bulkPreviewLoading && bulkQueryEnabled ? (
+                    <tr>
+                      <td colSpan={5} className="text-center py-8">
+                        <span className="loading loading-spinner loading-sm"></span>
+                      </td>
+                    </tr>
+                  ) : bulkPreviewProducts.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="text-center py-8 opacity-60">
                         Select a category or products on the left to preview
@@ -933,7 +1123,7 @@ const CouponsPage = () => {
                       </td>
                     </tr>
                   ) : (
-                    affectedBulkProducts.map((p) => {
+                    bulkPreviewProducts.map((p) => {
                       const reg = Number(p.price) || 0;
                       let previewNew = "No Discount";
                       if (bulkAction !== "clear" && Number(bulkValue) > 0) {
@@ -983,6 +1173,21 @@ const CouponsPage = () => {
                 </tbody>
               </table>
             </div>
+
+            <Pagination
+              currentPage={bulkPage}
+              totalPages={bulkPagination.totalPages}
+              totalItems={bulkPagination.totalItems}
+              pageSize={bulkPageSize}
+              hasNextPage={bulkPagination.hasNextPage}
+              hasPrevPage={bulkPagination.hasPrevPage}
+              isFetching={bulkPreviewFetching}
+              isPlaceholderData={bulkPreviewIsPlaceholder}
+              onPageChange={(nextPage) => setBulkPage(nextPage)}
+              onPageSizeChange={(nextLimit) => setBulkPageSize(nextLimit)}
+              itemLabel="products"
+              compact
+            />
           </div>
         </div>
       )}
@@ -1438,6 +1643,18 @@ const CouponsPage = () => {
     </div>
   );
 };
+
+const CouponsPage = () => (
+  <Suspense
+    fallback={
+      <div className="p-16 text-center">
+        <span className="loading loading-spinner loading-md text-main"></span>
+      </div>
+    }
+  >
+    <CouponsContent />
+  </Suspense>
+);
 
 export default CouponsPage;
 

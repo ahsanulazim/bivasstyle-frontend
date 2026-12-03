@@ -30,6 +30,16 @@ export const getAllAttribute = async () => {
   return res.json();
 };
 
+export const getPaginatedAttributes = async ({
+  page = 1,
+  limit = 12,
+} = {}) => {
+  const res = await api.get("/attributes/getAllAttributes", {
+    params: { page, limit },
+  });
+  return res.data;
+};
+
 export const deleteAttribute = async (id) => {
   const res = await fetch(
     `${process.env.NEXT_PUBLIC_SERVER_URL}/attributes/deleteAttribute/?id=${id}`,

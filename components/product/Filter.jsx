@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import dynamic from "next/dynamic";
 import CategoryNav from "./CategoryNav";
 import TakaSymbol from "../ui/TakaSymbol";
@@ -28,24 +28,45 @@ const Filter = ({ category }) => {
     queryFn: () => fetchFilters(category),
   });
 
-  const categoryMax = Math.max(Number(filters?.maxPrice || 0), 0);
+  const rawMax = Number(filters?.maxPrice);
+  const categoryMax =
+    Number.isFinite(rawMax) && rawMax > 0 ? Math.ceil(rawMax) : 0;
   const maxPriceLimit = categoryMax > 0 ? categoryMax : 10000;
+  const step =
+    maxPriceLimit % 50 === 0 ? 50 : maxPriceLimit % 10 === 0 ? 10 : 1;
 
-  const [price, setPrice] = useState([0, maxPriceLimit]);
+  const minParam = searchParams.get("minPrice");
+  const maxParam = searchParams.get("maxPrice");
 
-  useEffect(() => {
-    const minParam = searchParams.get("minPrice");
-    const maxParam = searchParams.get("maxPrice");
+  const parsedMin =
+    minParam !== null && minParam !== "" ? Number(minParam) : 0;
+  const urlMin = Number.isFinite(parsedMin)
+    ? Math.min(maxPriceLimit, Math.max(0, parsedMin))
+    : 0;
 
-    const currentMin =
-      minParam !== null && minParam !== "" ? Math.max(0, Number(minParam)) : 0;
-    const currentMax =
-      maxParam !== null && maxParam !== ""
-        ? Math.min(maxPriceLimit, Math.max(currentMin, Number(maxParam)))
-        : maxPriceLimit;
+  const parsedMax =
+    maxParam !== null && maxParam !== "" ? Number(maxParam) : maxPriceLimit;
+  const urlMax = Number.isFinite(parsedMax)
+    ? Math.min(maxPriceLimit, Math.max(urlMin, parsedMax))
+    : maxPriceLimit;
 
-    setPrice([currentMin, currentMax]);
-  }, [filters, searchParams, maxPriceLimit]);
+  const priceKey = `${category ?? ""}|${maxPriceLimit}|${minParam ?? ""}|${maxParam ?? ""}`;
+  const [draftPrice, setDraftPrice] = useState(null);
+
+  const rawPrice =
+    draftPrice && draftPrice.key === priceKey
+      ? draftPrice.values
+      : [urlMin, urlMax];
+
+  const safeMin = Math.min(
+    maxPriceLimit,
+    Math.max(0, Number.isFinite(rawPrice[0]) ? rawPrice[0] : 0)
+  );
+  const safeMax = Math.min(
+    maxPriceLimit,
+    Math.max(safeMin, Number.isFinite(rawPrice[1]) ? rawPrice[1] : maxPriceLimit)
+  );
+  const safePrice = [safeMin, safeMax];
 
   // Update price in query string
   const updatePriceQuery = (minVal, maxVal) => {
@@ -128,18 +149,12 @@ const Filter = ({ category }) => {
                         <div className="h-4 bg-base-300 animate-pulse rounded-full w-full my-3" />
                       ) : (
                         <Range
-                          step={
-                            maxPriceLimit % 50 === 0
-                              ? 50
-                              : maxPriceLimit % 10 === 0
-                              ? 10
-                              : 1
-                          }
+                          step={step}
                           min={0}
                           max={maxPriceLimit}
-                          values={price}
+                          values={safePrice}
                           onChange={(values) => {
-                            setPrice(values);
+                            setDraftPrice({ key: priceKey, values });
                           }}
                           onFinalChange={(values) => {
                             updatePriceQuery(values[0], values[1]);
@@ -164,11 +179,11 @@ const Filter = ({ category }) => {
                       <div className="flex items-center justify-between mt-5 gap-10">
                         <span>
                           <TakaSymbol />
-                          {price[0]}
+                          {safePrice[0]}
                         </span>
                         <span>
                           <TakaSymbol />
-                          {price[1]}
+                          {safePrice[1]}
                         </span>
                       </div>
                     </div>
